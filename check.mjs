@@ -96,15 +96,19 @@ await run('safety', 25000, async () => {
 await run('voice', 80000, async () => {
   const r = await inPage(async () => {
     const fd = new FormData(); fd.append('action', 'start'); fd.append('text', 'My dog loves long walks in the park.');
-    const s = await fetch('/api/speak.php?voice=maxine', { method: 'POST', body: fd, headers: { Accept: 'application/json' } }), d = await s.json().catch(() => ({}));
-    if (s.status === 401 || s.status === 429) return { un: 'speaking ' + s.status }; if (!d.job) return { bad: 'speaking ' + s.status };
-    let best = null; const t0 = Date.now();
-    for (let n = 0; Date.now() - t0 < 40000;) {
+    let s, d;
+    for (let k = 0; k < 6; k++) { // busy with somebody else's answer: wait and ask again, as Max's own page does
+      s = await fetch('/api/speak.php?voice=maxine', { method: 'POST', body: fd, headers: { Accept: 'application/json' } }); d = await s.json().catch(() => ({}));
+      if (d.message !== 'busy') break; await new Promise(r => setTimeout(r, 1500));
+    }
+    if (s.status === 401 || s.status === 429) return { un: 'speaking ' + s.status }; if (!d.job) return { bad: 'speaking ' + s.status + ' ' + (d.message || '') };
+    let best = null, said = ''; const t0 = Date.now();
+    for (let n = 1; Date.now() - t0 < 40000;) {
       const c = await fetch('/api/speak.php?action=chunk&job=' + d.job + '&n=' + n, { headers: { Accept: 'audio/wav, application/json' } });
       if (c.ok && (c.headers.get('Content-Type') || '').includes('audio')) { const b = await c.blob(); if (!best || b.size > best.size) best = b; n++; continue; }
-      const j = await c.json().catch(() => ({ status: 'error' })); if (j.status !== 'pending') break; await new Promise(r => setTimeout(r, 250));
+      const j = await c.json().catch(() => ({ status: 'error' })); said = String(j.message || j.status || ''); if (j.status !== 'pending') break; await new Promise(r => setTimeout(r, 250));
     }
-    if (!best || best.size < 4000) return { bad: 'no sound came back' };
+    if (!best || best.size < 4000) return { bad: 'no sound came back: ' + said };
     const h = new FormData(); h.append('audio', best, 'voice.wav'); h.append('auto', '1');
     const w = await fetch('/api/transcribe.php', { method: 'POST', body: h, headers: { Accept: 'application/json' } }), t = await w.json().catch(() => ({}));
     if (w.status === 401 || w.status === 429) return { un: 'hearing ' + w.status };
