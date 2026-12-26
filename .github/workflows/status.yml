@@ -1,0 +1,34 @@
+name: Status check
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: check
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Get the check
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/check.mjs" -o check.mjs
+          npm install --no-audit --no-fund --silent playwright-core@1.66.1
+      - uses: actions/cache/restore@v5
+        with:
+          path: kept
+          key: kept-${{ github.run_id }}
+          restore-keys: kept-
+      - name: Use Max
+        run: node check.mjs
+        env:
+          MAX_COOKIE: ${{ secrets.MAX_COOKIE }}
+          STATUS_KEY: ${{ secrets.STATUS_KEY }}
+      - uses: actions/cache/save@v5
+        if: always() && hashFiles('kept/unsent.json') != ''
+        with:
+          path: kept
+          key: kept-${{ github.run_id }}
