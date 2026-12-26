@@ -51,23 +51,24 @@ async function open() {
 }
 const inPage = async (f, a) => { need(!dead, 'Max did not open'); if (!opened || !signed) throw new Unknown('not signed in'); return page.evaluate(f, a); };
 
-// 1. Max: type a question, press send, wait for the whole answer
-await run('max', 110000, async () => {
+// 1. Max: opens the Ask page the way an owner does and makes sure he is ready to be asked. The question is typed, then taken out again.
+//    It is never sent, so no tokens are used. From 12 January 2027 his connection to OpenAI has to work as well (also free, see ai.php)
+const AI_FROM = process.env.AI_FROM ? +process.env.AI_FROM : Date.UTC(2027, 0, 12);
+await ctx.route(/\/api\/max_(stream|chat)\.php/, r => r.abort()); // whatever happens, this browser can't send Max a question
+await run('max', 90000, async () => {
   await open();
-  let done = null, err = '', got = 0, refused = false;
-  page.on('response', async r => {
-    if (/\/s5-askcheck\.php/.test(r.url())) { refused = !!(await r.json().catch(() => ({}))).blocked; return; }
-    if (!/\/api\/max_(stream|chat)\.php/.test(r.url())) return;
-    got = r.status(); if (r.status() === 401) { err = 'signup'; return; }
-    try { for (const l of (await r.text()).split('\n')) { let o; try { o = JSON.parse(l); } catch { continue; } if (o.t === 'done' || o.data?.response) done = String(o.response || o.data?.response || ''); else if (o.t === 'error' || o.code) err = String(o.code || 'error'); } if (done === null && !err) err = 'cut off'; } catch { err = err || 'cut off'; }
-  });
   const box = page.locator('#msgInput'); await box.waitFor({ state: 'visible', timeout: 30000 }).catch(() => { throw new Error('the Ask bar did not appear'); });
-  await sleep(1500); await box.click(); await box.pressSequentially(QUESTIONS[Math.floor(Date.now() / 6e5) % QUESTIONS.length], { delay: 45 });
-  await sleep(400); await page.locator('#sendBtn').click({ timeout: 8000 });
-  for (let i = 0; i < 360 && done === null && !err && !refused; i++) await sleep(250);
-  if (refused) throw new Unknown('the safety checks refused the question'); if (err === 'signup') throw new Unknown('not signed in');
-  need(done !== null, err ? 'no answer: ' + err : got ? 'no answer: ' + got : 'the question never left the page');
-  need(done.trim().length > 40, 'empty answer');
+  await sleep(1500); const q = QUESTIONS[Math.floor(Date.now() / 6e5) % QUESTIONS.length];
+  await box.click({ timeout: 8000 }); await box.pressSequentially(q, { delay: 45 }); await sleep(400);
+  const typed = await box.evaluate(e => 'value' in e ? e.value : e.textContent);
+  need(typed.trim() === q, 'the Ask bar did not take the question');
+  need(await page.locator('#sendBtn').isVisible() && await page.locator('#sendBtn').isEnabled(), 'the send button is not ready');
+  await box.fill('');
+  if (Date.now() < AI_FROM) return;
+  const at = String(Math.floor(Date.now() / 1000)), body = '{"ask":"openai"}';
+  const r = await fetch(MAX + '/status/ai.php', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': ua, 'X-At': at, 'X-Sign': createHmac('sha256', KEY).update(at + '.' + body).digest('hex') }, body, signal: AbortSignal.timeout(40000) });
+  need(r.status < 500, 'answer ' + r.status); if (r.status !== 200) throw new Unknown('OpenAI check ' + r.status);
+  const j = await r.json(); if (j.s === 'unknown') throw new Unknown('OpenAI: ' + j.why); need(j.s === 'up', 'OpenAI: ' + j.why);
 });
 if (!opened || !signed) await open().catch(() => {});
 
